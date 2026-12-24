@@ -13,6 +13,11 @@
 # testing
 /coverage
 
+/data/
+
+*.xlsx
+*.xls
+
 # next.js
 /.next/
 /out/

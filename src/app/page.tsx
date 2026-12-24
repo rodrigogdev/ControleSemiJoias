@@ -1,69 +1,119 @@
-import Image from "next/image";
+import { Icon } from "@/components/Icon";
+import { Badge, Card, LinkButton, PageHeader } from "@/components/ui";
+import { formatDateBR, todayISO } from "@/lib/dates";
+import { formatBRL } from "@/lib/money";
+import { getCustomersWithPending } from "@/lib/services/customers";
+import { receivablesSummary } from "@/lib/services/receivables";
+import { monthlyProfitReport } from "@/lib/services/reports";
+import { salesStatsForMonth } from "@/lib/services/sales";
+import { getStockValuation } from "@/lib/services/stock";
 
-export default function Home() {
+export default function HomePage() {
+  const month = todayISO().slice(0, 7);
+  const sales = salesStatsForMonth(month);
+  const profit = monthlyProfitReport(month);
+  const stock = getStockValuation();
+  const recv = receivablesSummary();
+  const pendingClients = getCustomersWithPending();
+
+  const stats = [
+    {
+      label: "Vendas no mês",
+      value: formatBRL(sales.revenue),
+      hint: `${sales.sales_count} vendas · ${sales.pieces} peças`,
+      icon: "shopping_bag",
+    },
+    {
+      label: "Lucro líquido",
+      value: formatBRL(profit.netProfit),
+      hint: `Margem ${(profit.marginPct * 100).toFixed(1)}%`,
+      icon: "trending_up",
+    },
+    {
+      label: "A receber",
+      value: formatBRL(recv.openTotal),
+      hint: `${pendingClients.count} clientes com saldo`,
+      icon: "schedule",
+    },
+    {
+      label: "Estoque (venda)",
+      value: formatBRL(stock.retail),
+      hint: `${stock.pieces} peças · custo ${formatBRL(stock.cost)}`,
+      icon: "inventory_2",
+    },
+  ];
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <div>
+      <PageHeader
+        title="Início"
+        subtitle={`Resumo operacional · ${formatDateBR(todayISO()).slice(3)}`}
+        action={
+          <LinkButton href="/vender">
+            <Icon name="add" className="text-[18px]" />
+            Nova venda
+          </LinkButton>
+        }
+      />
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((s) => (
+          <Card key={s.label} className="p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-sm text-g-text-secondary">{s.label}</p>
+                <p className="mt-1 text-2xl font-normal">{s.value}</p>
+                <p className="mt-1 text-xs text-g-text-secondary">{s.hint}</p>
+              </div>
+              <span className="rounded-full bg-g-blue-surface p-2 text-g-blue">
+                <Icon name={s.icon} />
+              </span>
+            </div>
+          </Card>
+        ))}
+      </div>
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <Card className="p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-base font-medium">Pendências</h2>
+            {recv.overdueCount > 0 ? (
+              <Badge tone="red">{recv.overdueCount} vencidas</Badge>
+            ) : (
+              <Badge tone="green">Em dia</Badge>
+            )}
+          </div>
+          <p className="text-sm text-g-text-secondary">
+            Total em aberto: <strong className="text-g-text">{formatBRL(recv.openTotal)}</strong>
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+          <p className="mt-2 text-sm text-g-text-secondary">
+            Vencidas: {formatBRL(recv.overdueTotal)}
+          </p>
+          <div className="mt-4">
+            <LinkButton href="/recebimentos" variant="secondary">
+              Ver recebimentos
+            </LinkButton>
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="mb-4 text-base font-medium">Atalhos</h2>
+          <div className="flex flex-wrap gap-2">
+            <LinkButton href="/estoque" variant="secondary">
+              Estoque
+            </LinkButton>
+            <LinkButton href="/clientes" variant="secondary">
+              Clientes
+            </LinkButton>
+            <LinkButton href="/despesas" variant="secondary">
+              Despesa
+            </LinkButton>
+            <LinkButton href="/relatorios" variant="secondary">
+              Relatórios
+            </LinkButton>
+          </div>
+        </Card>
+      </div>
     </div>
   );
 }
