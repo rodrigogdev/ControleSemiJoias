@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { migrateDatabase } from "@/lib/db/migrate";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR =
+  process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {

@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: controle-semi-joias
+    runtime: node
+    plan: starter
+    region: oregon
+    repo: https://github.com/rodrigogdev/ControleSemiJoias
+    branch: main
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 22.16.0
+      - key: DATA_DIR
+        value: /var/data
+    disk:
+      name: sqlite-data
+      mountPath: /var/data
+      sizeGB: 1
