@@ -132,13 +132,42 @@ export function wipeAllData() {
   `);
 }
 
-export function resetDatabase() {
-  closeDb();
+function removeDbFiles() {
   for (const suffix of ["", "-wal", "-shm"]) {
     const file = `${getDbPath()}${suffix}`;
     if (fs.existsSync(file)) {
       fs.unlinkSync(file);
     }
   }
+}
+
+export function restoreDatabase(buffer: Buffer) {
+  if (buffer.length < 16) {
+    throw new Error("Arquivo inválido: banco SQLite vazio ou corrompido.");
+  }
+  const header = buffer.subarray(0, 15).toString("utf8");
+  if (header !== "SQLite format 3") {
+    throw new Error("Arquivo inválido: selecione um backup .db deste sistema.");
+  }
+  const maxBytes = 50 * 1024 * 1024;
+  if (buffer.length > maxBytes) {
+    throw new Error("Arquivo muito grande (máx. 50 MB).");
+  }
+  closeDb();
+  ensureDataDir();
+  removeDbFiles();
+  fs.writeFileSync(getDbPath(), buffer);
+  const database = getDb();
+  const integrity = database.pragma("integrity_check", { simple: true }) as string;
+  if (integrity !== "ok") {
+    removeDbFiles();
+    getDb();
+    throw new Error("Backup corrompido: integridade do banco falhou.");
+  }
+}
+
+export function resetDatabase() {
+  closeDb();
+  removeDbFiles();
   getDb();
 }

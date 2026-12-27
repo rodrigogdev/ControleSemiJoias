@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import { revalidatePath } from "next/cache";
-import { getDbPath, resetDatabase } from "@/lib/db";
+import { getDbPath, resetDatabase, restoreDatabase } from "@/lib/db";
 import { importWorkbook } from "@/lib/import/excel";
 import { rebuildReceivablesFromWorkbook } from "@/lib/import/rebuild-receivables";
 import {
@@ -343,6 +343,27 @@ export async function clearDatabaseAction(): Promise<{ ok: true } | { error: str
     return { ok: true };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Falha ao apagar dados." };
+  }
+}
+
+export async function restoreBackupAction(
+  _prev: unknown,
+  formData: FormData,
+): Promise<{ error?: string; ok?: boolean }> {
+  try {
+    const file = formData.get("file");
+    if (!(file instanceof File)) {
+      return { error: "Selecione um arquivo de backup (.db)." };
+    }
+    if (!file.name.toLowerCase().endsWith(".db")) {
+      return { error: "O arquivo deve ter extensão .db." };
+    }
+    const buffer = Buffer.from(await file.arrayBuffer());
+    restoreDatabase(buffer);
+    revalidateAll();
+    return { ok: true };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Falha ao restaurar backup." };
   }
 }
 

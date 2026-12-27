@@ -3,6 +3,7 @@ import {
   ClearDataButton,
   ImportPanel,
   RebuildReceivablesPanel,
+  RestoreBackupPanel,
 } from "@/components/ConfigPanel";
 import { CardFeesPanel } from "@/components/CardFeesPanel";
 import { listCardFeeRates } from "@/lib/services/card-fees";
@@ -32,6 +33,11 @@ export default function ConfiguracoesPage() {
             <BackupButton />
             <ClearDataButton />
           </div>
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="mb-4 font-medium">Restaurar backup</h2>
+          <RestoreBackupPanel />
         </Card>
 
         <Card className="p-5">

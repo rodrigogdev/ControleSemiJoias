@@ -6,6 +6,7 @@ import {
   exportBackupAction,
   importExcelAction,
   rebuildReceivablesAction,
+  restoreBackupAction,
 } from "@/app/actions";
 import { Button, Field } from "@/components/ui";
 
@@ -104,5 +105,41 @@ export function BackupButton() {
     >
       Baixar backup (.db)
     </Button>
+  );
+}
+
+export function RestoreBackupPanel() {
+  const [state, action, pending] = useActionState(restoreBackupAction, null);
+
+  return (
+    <div>
+      <form
+        action={action}
+        className="space-y-3"
+        onSubmit={(e) => {
+          if (
+            !confirm(
+              "Substituir todos os dados atuais pelo backup selecionado? Esta ação não pode ser desfeita.",
+            )
+          ) {
+            e.preventDefault();
+          }
+        }}
+      >
+        <Field label="Backup SQLite (.db)">
+          <input name="file" type="file" accept=".db,application/octet-stream" required className="text-sm" />
+        </Field>
+        <Button type="submit" disabled={pending} variant="secondary">
+          {pending ? "Restaurando..." : "Restaurar backup (.db)"}
+        </Button>
+      </form>
+      <p className="mt-2 text-xs text-g-text-secondary">
+        Use o arquivo baixado em &quot;Baixar backup&quot;. Ideal para retomar o trabalho no Render (plano gratuito).
+      </p>
+      {state?.error ? <p className="mt-2 text-sm text-g-red">{state.error}</p> : null}
+      {state?.ok ? (
+        <p className="mt-2 text-sm text-g-green">Backup restaurado com sucesso.</p>
+      ) : null}
+    </div>
   );
 }
