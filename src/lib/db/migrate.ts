@@ -3,6 +3,105 @@ import { DEFAULT_CARD_FEE_PERCENT } from "@/lib/cash-accounts";
 import { todayISO } from "@/lib/dates";
 import { inferStockCategory } from "@/lib/stock-categories";
 
+function backfillStockEntryDates(db: Database.Database) {
+  const stockExists = db
+    .prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='stock_items'`)
+    .get();
+  if (!stockExists) {
+    return;
+  }
+  const stockCols = db.prepare(`PRAGMA table_info(stock_items)`).all() as { name: string }[];
+  if (!stockCols.some((c) => c.name === "entry_date")) {
+    return;
+  }
+  const today = todayISO();
+  db.prepare(
+    `UPDATE stock_items SET entry_date = COALESCE(
+      NULLIF(trim(entry_date), ''),
+      substr(created_at, 1, 10),
+      ?
+    ) WHERE entry_date IS NULL OR trim(entry_date) = ''`,
+  ).run(today);
+}
+
+function migrateStockItemsStatusCheck(db: Database.Database) {
+  const stockNewExists = db
+    .prepare(`SELECT 1 as x FROM sqlite_master WHERE type='table' AND name='stock_items_new'`)
+    .get() as { x: number } | undefined;
+  const stockItemsExists = db
+    .prepare(`SELECT 1 as x FROM sqlite_master WHERE type='table' AND name='stock_items'`)
+    .get() as { x: number } | undefined;
+  const stockSql = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='stock_items'`)
+    .get() as { sql: string } | undefined;
+
+  if (stockSql?.sql?.includes("'defective'")) {
+    if (stockNewExists) {
+      db.exec(`DROP TABLE IF EXISTS stock_items_new`);
+    }
+    return;
+  }
+
+  if (stockNewExists && !stockItemsExists) {
+    db.exec(`PRAGMA foreign_keys = OFF`);
+    db.exec(`ALTER TABLE stock_items_new RENAME TO stock_items`);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_stock_status ON stock_items(status);
+      CREATE INDEX IF NOT EXISTS idx_stock_code ON stock_items(code);
+      CREATE INDEX IF NOT EXISTS idx_stock_entry ON stock_items(entry_date);
+      CREATE INDEX IF NOT EXISTS idx_stock_category ON stock_items(category);
+    `);
+    db.exec(`PRAGMA foreign_keys = ON`);
+    return;
+  }
+
+  if (stockNewExists && stockItemsExists) {
+    db.exec(`DROP TABLE stock_items_new`);
+  }
+
+  if (!stockItemsExists) {
+    return;
+  }
+
+  backfillStockEntryDates(db);
+  const today = todayISO();
+  db.exec(`PRAGMA foreign_keys = OFF`);
+  db.exec(`
+    CREATE TABLE stock_items_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      description TEXT NOT NULL,
+      category TEXT,
+      order_number TEXT,
+      supplier TEXT,
+      purchase_price REAL NOT NULL,
+      sale_price REAL NOT NULL,
+      entry_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'available'
+        CHECK (status IN ('available', 'sold', 'defective')),
+      sale_id INTEGER REFERENCES sales(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    INSERT INTO stock_items_new (
+      id, code, description, category, order_number, supplier,
+      purchase_price, sale_price, entry_date, status, sale_id, created_at
+    )
+    SELECT
+      id, code, description, category, order_number, supplier,
+      purchase_price, sale_price,
+      COALESCE(NULLIF(trim(entry_date), ''), substr(created_at, 1, 10), '${today}'),
+      status, sale_id, created_at
+    FROM stock_items;
+    DROP TABLE stock_items;
+    ALTER TABLE stock_items_new RENAME TO stock_items;
+    CREATE INDEX IF NOT EXISTS idx_stock_status ON stock_items(status);
+    CREATE INDEX IF NOT EXISTS idx_stock_code ON stock_items(code);
+    CREATE INDEX IF NOT EXISTS idx_stock_entry ON stock_items(entry_date);
+    CREATE INDEX IF NOT EXISTS idx_stock_category ON stock_items(category);
+  `);
+  db.exec(`PRAGMA foreign_keys = ON`);
+}
+
 export function migrateDatabase(db: Database.Database) {
   const salesSql = db
     .prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='sales'`)
@@ -186,51 +285,7 @@ export function migrateDatabase(db: Database.Database) {
     db.prepare(`INSERT INTO app_meta (key, value) VALUES (?, '1')`).run(openingKey);
   }
 
-  const stockNewExists = db
-    .prepare(`SELECT 1 as x FROM sqlite_master WHERE type='table' AND name='stock_items_new'`)
-    .get() as { x: number } | undefined;
-  const stockSql = db
-    .prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='stock_items'`)
-    .get() as { sql: string } | undefined;
-  if (stockNewExists && stockSql?.sql && !stockSql.sql.includes("'defective'")) {
-    db.exec(`PRAGMA foreign_keys = OFF`);
-    db.exec(`DROP TABLE stock_items`);
-    db.exec(`ALTER TABLE stock_items_new RENAME TO stock_items`);
-    db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_stock_status ON stock_items(status);
-      CREATE INDEX IF NOT EXISTS idx_stock_code ON stock_items(code);
-      CREATE INDEX IF NOT EXISTS idx_stock_entry ON stock_items(entry_date);
-      CREATE INDEX IF NOT EXISTS idx_stock_category ON stock_items(category);
-    `);
-    db.exec(`PRAGMA foreign_keys = ON`);
-  } else if (stockSql?.sql && !stockSql.sql.includes("'defective'") && !stockNewExists) {
-    db.exec(`PRAGMA foreign_keys = OFF`);
-    db.exec(`
-      CREATE TABLE stock_items_new (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        code TEXT NOT NULL UNIQUE,
-        description TEXT NOT NULL,
-        category TEXT,
-        order_number TEXT,
-        supplier TEXT,
-        purchase_price REAL NOT NULL,
-        sale_price REAL NOT NULL,
-        entry_date TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'available'
-          CHECK (status IN ('available', 'sold', 'defective')),
-        sale_id INTEGER REFERENCES sales(id),
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      );
-      INSERT INTO stock_items_new SELECT * FROM stock_items;
-      DROP TABLE stock_items;
-      ALTER TABLE stock_items_new RENAME TO stock_items;
-      CREATE INDEX IF NOT EXISTS idx_stock_status ON stock_items(status);
-      CREATE INDEX IF NOT EXISTS idx_stock_code ON stock_items(code);
-      CREATE INDEX IF NOT EXISTS idx_stock_entry ON stock_items(entry_date);
-      CREATE INDEX IF NOT EXISTS idx_stock_category ON stock_items(category);
-    `);
-    db.exec(`PRAGMA foreign_keys = ON`);
-  }
+  migrateStockItemsStatusCheck(db);
 
   const salesCreditCols = db.prepare(`PRAGMA table_info(sales)`).all() as { name: string }[];
   if (!salesCreditCols.some((c) => c.name === "credit_applied")) {

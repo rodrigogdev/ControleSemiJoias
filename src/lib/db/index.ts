@@ -155,14 +155,28 @@ export function restoreDatabase(buffer: Buffer) {
   }
   closeDb();
   ensureDataDir();
+  const previousBuffer = fs.existsSync(getDbPath())
+    ? fs.readFileSync(getDbPath())
+    : null;
   removeDbFiles();
   fs.writeFileSync(getDbPath(), buffer);
-  const database = getDb();
-  const integrity = database.pragma("integrity_check", { simple: true }) as string;
-  if (integrity !== "ok") {
+  try {
+    const database = getDb();
+    const integrity = database.pragma("integrity_check", { simple: true }) as string;
+    if (integrity !== "ok") {
+      throw new Error("Backup corrompido: integridade do banco falhou.");
+    }
+  } catch (e) {
+    closeDb();
     removeDbFiles();
+    if (previousBuffer) {
+      fs.writeFileSync(getDbPath(), previousBuffer);
+    }
     getDb();
-    throw new Error("Backup corrompido: integridade do banco falhou.");
+    if (e instanceof Error) {
+      throw e;
+    }
+    throw new Error("Falha ao restaurar backup.");
   }
 }
 
