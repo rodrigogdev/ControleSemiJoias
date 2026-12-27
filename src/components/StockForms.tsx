@@ -2,6 +2,7 @@
 
 import { useActionState, useId, useState } from "react";
 import { saveStockBatchAction, saveStockItemAction } from "@/app/actions";
+import { CASH_ACCOUNT_KEYS, cashAccountLabel } from "@/lib/cash-accounts";
 import { Button, Field, inputClass } from "@/components/ui";
 import { inferStockCategory } from "@/lib/stock-categories";
 
@@ -102,6 +103,15 @@ export function StockItemForm({
           defaultValue={defaultEntryDate}
         />
       </Field>
+      <Field label="Forma de pagamento" className="md:col-span-3">
+        <select name="cashAccount" className={inputClass} defaultValue="pix">
+          {CASH_ACCOUNT_KEYS.map((k) => (
+            <option key={k} value={k}>
+              {cashAccountLabel[k]}
+            </option>
+          ))}
+        </select>
+      </Field>
       <div className="md:col-span-3">
         <Button type="submit" disabled={pending}>
           Adicionar item
@@ -190,6 +200,15 @@ export function StockBatchForm({
         </Field>
         <Field label="Fornecedor">
           <input name="supplier" className={inputClass} />
+        </Field>
+        <Field label="Forma de pagamento" className="md:col-span-3">
+          <select name="cashAccount" className={inputClass} defaultValue="pix">
+            {CASH_ACCOUNT_KEYS.map((k) => (
+              <option key={k} value={k}>
+                {cashAccountLabel[k]}
+              </option>
+            ))}
+          </select>
         </Field>
       </div>
       {lines.map((line, i) => (

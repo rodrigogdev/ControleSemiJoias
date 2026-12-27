@@ -14,7 +14,7 @@ export default async function ClientesPage({
   const params = await searchParams;
   const qRaw = params.q?.trim() ?? "";
   const q = qRaw.length >= 3 ? qRaw : undefined;
-  const customers = listCustomers(q);
+  const customers = q ? listCustomers(q) : [];
 
   return (
     <div>
@@ -28,7 +28,7 @@ export default async function ClientesPage({
         <div className="mb-4 max-w-md">
           <DebouncedQueryFilter
             basePath="/clientes"
-            placeholder="Buscar nome ou telefone"
+            placeholder="Buscar por nome"
           />
         </div>
       </Suspense>
@@ -60,7 +60,9 @@ export default async function ClientesPage({
         </table>
         {customers.length === 0 ? (
           <p className="p-8 text-center text-sm text-g-text-secondary">
-            {q ? `Nenhum cliente para "${q}".` : "Nenhum cliente cadastrado."}
+            {q
+              ? `Nenhum cliente para "${q}".`
+              : "Digite ao menos 3 caracteres para buscar."}
           </p>
         ) : null}
       </Card>

@@ -118,6 +118,10 @@ export function closeDb() {
 export function wipeAllData() {
   const database = getDb();
   database.exec(`
+    DELETE FROM customer_credit_entries;
+    DELETE FROM warranty_exchanges;
+    DELETE FROM cash_movements;
+    DELETE FROM cash_transfers;
     DELETE FROM receivable_lines;
     DELETE FROM sale_lines;
     DELETE FROM sales;

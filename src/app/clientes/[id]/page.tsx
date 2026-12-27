@@ -3,7 +3,12 @@ import { notFound } from "next/navigation";
 import { CustomerForm, DeleteCustomerButton } from "@/components/CustomerForm";
 import { Badge, Card, PageHeader, tableClass } from "@/components/ui";
 import { formatDateBR } from "@/lib/dates";
+import { customerCreditKindLabel } from "@/lib/labels";
 import { formatBRL } from "@/lib/money";
+import {
+  getCustomerCreditBalance,
+  listCustomerCreditEntries,
+} from "@/lib/services/customer-credits";
 import { getCustomerPurchaseSummary } from "@/lib/services/customer-summary";
 import { getCustomer } from "@/lib/services/customers";
 import { listReceivables } from "@/lib/services/receivables";
@@ -20,6 +25,8 @@ export default async function ClienteDetailPage({
   }
 
   const summary = getCustomerPurchaseSummary(customer.id);
+  const creditBalance = getCustomerCreditBalance(customer.id);
+  const creditEntries = listCustomerCreditEntries(customer.id, 20);
   const receivables = listReceivables({ customerId: customer.id, status: "all" });
   const activeSales = summary.sales.filter((s) => s.status === "active");
   const cancelledSales = summary.sales.filter((s) => s.status === "cancelled");
@@ -49,6 +56,10 @@ export default async function ClienteDetailPage({
           <Card className="p-4">
             <p className="text-sm text-g-text-secondary">Em aberto</p>
             <p className="mt-1 text-2xl text-[#b06000]">{formatBRL(summary.totalOpen)}</p>
+          </Card>
+          <Card className="p-4">
+            <p className="text-sm text-g-text-secondary">Crédito na loja</p>
+            <p className="mt-1 text-2xl text-g-green">{formatBRL(creditBalance)}</p>
           </Card>
           <Card className="border-g-blue-surface bg-g-blue-surface/40 p-4">
             <p className="text-sm text-g-text-secondary">Situação</p>
@@ -152,6 +163,42 @@ export default async function ClienteDetailPage({
           ) : null}
         </div>
       </Card>
+
+      {creditEntries.length > 0 ? (
+        <Card className="mb-6 overflow-hidden">
+          <div className="border-b border-g-border px-4 py-3 font-medium">
+            Movimentação de crédito
+          </div>
+          <table className={tableClass}>
+            <thead className="bg-[#f8f9fa] text-left text-g-text-secondary">
+              <tr>
+                <th className="px-4 py-3">Data</th>
+                <th className="px-4 py-3">Tipo</th>
+                <th className="px-4 py-3">Descrição</th>
+                <th className="px-4 py-3 text-right">Valor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {creditEntries.map((e) => (
+                <tr key={e.id} className="border-t border-g-border">
+                  <td className="px-4 py-3">{formatDateBR(e.entry_date)}</td>
+                  <td className="px-4 py-3 text-g-text-secondary">
+                    {customerCreditKindLabel[e.kind] ?? e.kind}
+                  </td>
+                  <td className="px-4 py-3">{e.description ?? "—"}</td>
+                  <td
+                    className={`px-4 py-3 text-right font-medium ${
+                      e.amount >= 0 ? "text-g-green" : "text-g-red"
+                    }`}
+                  >
+                    {formatBRL(e.amount)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="p-5">

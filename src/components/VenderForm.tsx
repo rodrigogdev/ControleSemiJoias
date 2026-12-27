@@ -10,7 +10,9 @@ import { todayISO } from "@/lib/dates";
 import { buildReceivablePlan } from "@/lib/receivables";
 import { modalityLabel } from "@/lib/labels";
 import { formatBRL, roundMoney } from "@/lib/money";
-import type { CardSettlement, Customer, SaleModality, StockItem } from "@/lib/types";
+import { cashAccountLabel, type ReceiveAccountKey } from "@/lib/cash-accounts";
+import { filterCustomersForPicker } from "@/lib/customer-picker";
+import type { Customer, SaleModality, StockItem } from "@/lib/types";
 
 type CartLine = {
   stockItemId: number;
@@ -20,12 +22,27 @@ type CartLine = {
   salePrice: number;
 };
 
+function cardNetPreview(
+  gross: number,
+  installments: number,
+  rates: { installments: number; fee_percent: number }[],
+) {
+  const n = Math.min(10, Math.max(1, installments));
+  const row = rates.find((r) => r.installments === n);
+  const fee = row?.fee_percent ?? 3.86;
+  return roundMoney(gross * (1 - fee / 100));
+}
+
 export function VenderForm({
   customers,
   availableStock,
+  cardFeeRates,
+  customerCreditBalances,
 }: {
   customers: Customer[];
   availableStock: StockItem[];
+  cardFeeRates: { installments: number; fee_percent: number }[];
+  customerCreditBalances: Record<number, number>;
 }) {
   const router = useRouter();
   const [customerId, setCustomerId] = useState<number | "">("");
@@ -33,8 +50,7 @@ export function VenderForm({
   const [modality, setModality] = useState<SaleModality>("avista");
   const [installmentCount, setInstallmentCount] = useState(3);
   const [cardInstallments, setCardInstallments] = useState(1);
-  const [cardSettlement, setCardSettlement] = useState<CardSettlement>("monthly");
-  const [anticipationFee, setAnticipationFee] = useState(5);
+  const [receiveAccount, setReceiveAccount] = useState<ReceiveAccountKey>("pix");
   const [codeSearch, setCodeSearch] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -43,58 +59,78 @@ export function VenderForm({
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [customerFilter, setCustomerFilter] = useState("");
+  const [creditToApply, setCreditToApply] = useState("");
   const onCustomerFilter = useCallback((q: string) => setCustomerFilter(q), []);
+
+  const availableCredit =
+    customerId && customerCreditBalances[Number(customerId)]
+      ? customerCreditBalances[Number(customerId)]
+      : 0;
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === customerId),
     [customers, customerId],
   );
 
-  const customerMatches = useMemo(() => {
-    const q = customerFilter.toLowerCase();
-    let list = customers;
-    if (q) {
-      list = customers.filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q),
-      );
-    }
-    return list;
-  }, [customers, customerFilter]);
+  const customerMatches = useMemo(
+    () => filterCustomersForPicker(customers, customerFilter),
+    [customers, customerFilter],
+  );
 
   const total = useMemo(
     () => roundMoney(cart.reduce((s, l) => s + l.salePrice, 0)),
     [cart],
   );
 
+  const creditApplied = useMemo(() => {
+    if (!creditToApply.trim() || modality === "cartao") {
+      return 0;
+    }
+    const v = Number(String(creditToApply).replace(",", "."));
+    if (!Number.isFinite(v) || v <= 0) {
+      return 0;
+    }
+    return roundMoney(Math.min(v, total, availableCredit));
+  }, [creditToApply, total, availableCredit, modality]);
+
+  const amountDue = useMemo(
+    () => roundMoney(total - creditApplied),
+    [total, creditApplied],
+  );
+
   const previewAmounts = useMemo(() => {
-    if (total <= 0) {
+    if (amountDue <= 0 && creditApplied > 0) {
+      return [];
+    }
+    if (amountDue <= 0) {
       return [];
     }
     try {
-      const plan = buildReceivablePlan(total, saleDate, {
+      const plan = buildReceivablePlan(amountDue, saleDate, {
         modality,
         installmentCount: modality === "parcelado" ? installmentCount : undefined,
         cardInstallments: modality === "cartao" ? cardInstallments : undefined,
-        cardSettlement: modality === "cartao" ? cardSettlement : undefined,
-        anticipationFeePercent:
-          modality === "cartao" && cardSettlement === "anticipated"
-            ? anticipationFee
-            : undefined,
+        cardSettlement: modality === "cartao" ? "monthly" : undefined,
       });
       return plan.lines.map((l) => l.amount);
     } catch {
       return [];
     }
   }, [
-    total,
+    amountDue,
+    creditApplied,
     saleDate,
     modality,
     installmentCount,
     cardInstallments,
-    cardSettlement,
-    anticipationFee,
   ]);
+
+  const cardNet = useMemo(() => {
+    if (modality !== "cartao" || amountDue <= 0) {
+      return null;
+    }
+    return cardNetPreview(amountDue, cardInstallments, cardFeeRates);
+  }, [modality, amountDue, cardInstallments, cardFeeRates]);
 
   const stockMatch = useMemo(() => {
     const q = codeSearch.trim().toLowerCase();
@@ -166,19 +202,24 @@ export function VenderForm({
         modality,
         installmentCount: modality === "parcelado" ? installmentCount : undefined,
         cardInstallments: modality === "cartao" ? cardInstallments : undefined,
-        cardSettlement: modality === "cartao" ? cardSettlement : undefined,
-        anticipationFeePercent:
-          modality === "cartao" && cardSettlement === "anticipated"
-            ? anticipationFee
+        cardSettlement: modality === "cartao" ? "monthly" : undefined,
+        receiveAccount:
+          modality === "avista" ||
+          modality === "combinado" ||
+          modality === "parcelado"
+            ? receiveAccount
             : undefined,
       },
+      creditToApply: creditApplied > 0 ? creditApplied : undefined,
     });
     setLoading(false);
     if (res.error) {
       setError(res.error);
       return;
     }
-    router.push(`/vendas/${res.saleId}`);
+    setCart([]);
+    setCodeSearch("");
+    setCreditToApply("");
     router.refresh();
   }
 
@@ -191,7 +232,7 @@ export function VenderForm({
             <div className="md:col-span-2">
               <Field label="Cliente">
                 <DebouncedSearchField
-                  placeholder="Buscar nome ou telefone"
+                  placeholder="Buscar por nome"
                   onDebouncedChange={onCustomerFilter}
                 />
               </Field>
@@ -215,7 +256,7 @@ export function VenderForm({
                   <li className="px-3 py-4 text-center text-sm text-g-text-secondary">
                     {customerFilter
                       ? "Nenhum cliente encontrado."
-                      : "Digite ao menos 3 letras para filtrar ou role a lista."}
+                      : "Digite ao menos 3 caracteres para buscar."}
                   </li>
                 ) : (
                   customerMatches.map((c) => (
@@ -380,53 +421,76 @@ export function VenderForm({
             ))}
           </div>
 
-          {modality === "parcelado" ? (
-            <Field label="Número de parcelas" className="mt-4">
+          {availableCredit > 0 && modality !== "cartao" ? (
+            <Field label={`Usar crédito (disponível ${formatBRL(availableCredit)})`} className="mt-4">
               <input
                 type="number"
-                min={2}
-                max={48}
+                step="0.01"
+                min={0}
+                max={Math.min(availableCredit, total)}
                 className={inputClass}
-                value={installmentCount}
-                onChange={(e) => setInstallmentCount(Number(e.target.value))}
+                value={creditToApply}
+                onChange={(e) => setCreditToApply(e.target.value)}
+                placeholder="0,00"
               />
             </Field>
           ) : null}
 
+          {modality === "avista" || modality === "combinado" ? (
+            <Field label="Entra em qual conta?" className="mt-4">
+              <select
+                className={inputClass}
+                value={receiveAccount}
+                onChange={(e) => setReceiveAccount(e.target.value as ReceiveAccountKey)}
+              >
+                <option value="pix">{cashAccountLabel.pix}</option>
+                <option value="wallet">{cashAccountLabel.wallet}</option>
+              </select>
+            </Field>
+          ) : null}
+
+          {modality === "parcelado" ? (
+            <>
+              <Field label="Número de parcelas" className="mt-4">
+                <input
+                  type="number"
+                  min={2}
+                  max={48}
+                  className={inputClass}
+                  value={installmentCount}
+                  onChange={(e) => setInstallmentCount(Number(e.target.value))}
+                />
+              </Field>
+              <Field label="Conta padrão ao receber" className="mt-4">
+                <select
+                  className={inputClass}
+                  value={receiveAccount}
+                  onChange={(e) => setReceiveAccount(e.target.value as ReceiveAccountKey)}
+                >
+                  <option value="pix">{cashAccountLabel.pix}</option>
+                  <option value="wallet">{cashAccountLabel.wallet}</option>
+                </select>
+              </Field>
+            </>
+          ) : null}
+
           {modality === "cartao" ? (
             <div className="mt-4 space-y-3">
-              <Field label="Parcelas no cartão (1–12)">
+              <Field label="Parcelas no cartão (1–10)">
                 <input
                   type="number"
                   min={1}
-                  max={12}
+                  max={10}
                   className={inputClass}
                   value={cardInstallments}
                   onChange={(e) => setCardInstallments(Number(e.target.value))}
                 />
               </Field>
-              <Field label="Recebimento">
-                <select
-                  className={inputClass}
-                  value={cardSettlement}
-                  onChange={(e) =>
-                    setCardSettlement(e.target.value as CardSettlement)
-                  }
-                >
-                  <option value="monthly">Disponível mês a mês</option>
-                  <option value="anticipated">Antecipar na venda (com taxa)</option>
-                </select>
-              </Field>
-              {cardSettlement === "anticipated" ? (
-                <Field label="Taxa de antecipação (%)">
-                  <input
-                    type="number"
-                    step="0.01"
-                    className={inputClass}
-                    value={anticipationFee}
-                    onChange={(e) => setAnticipationFee(Number(e.target.value))}
-                  />
-                </Field>
+              {cardNet != null ? (
+                <p className="text-sm text-g-text-secondary">
+                  Crédito na conta cartão (após taxa):{" "}
+                  <strong className="text-g-text">{formatBRL(cardNet)}</strong>
+                </p>
               ) : null}
             </div>
           ) : null}
@@ -434,6 +498,12 @@ export function VenderForm({
           <div className="mt-6 border-t border-g-border pt-4">
             <p className="text-sm text-g-text-secondary">Total da venda</p>
             <p className="text-3xl font-normal">{formatBRL(total)}</p>
+            {creditApplied > 0 ? (
+              <p className="mt-1 text-sm text-g-text-secondary">
+                Crédito · −{formatBRL(creditApplied)} · a receber/pagar{" "}
+                <strong className="text-g-text">{formatBRL(amountDue)}</strong>
+              </p>
+            ) : null}
             {previewAmounts.length > 0 && modality !== "combinado" ? (
               <div className="mt-3 space-y-1">
                 <p className="text-xs font-medium text-g-text-secondary">Recebíveis</p>

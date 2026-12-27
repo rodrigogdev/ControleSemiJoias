@@ -1,6 +1,13 @@
+import type { ReceiveAccountKey } from "@/lib/types";
+import type { CashAccountKey } from "@/lib/cash-accounts";
 import { getDb } from "@/lib/db";
 import { todayISO } from "@/lib/dates";
 import { roundMoney } from "@/lib/money";
+import {
+  creditReceiveAccount,
+  reverseReceivableCash,
+} from "@/lib/services/cash";
+import { addCustomerCredit } from "@/lib/services/customer-credits";
 import type { ReceivableLine } from "@/lib/types";
 
 export type CustomerOpenBalance = {
@@ -15,6 +22,7 @@ export type ReceivableRow = ReceivableLine & {
   customer_name: string;
   sale_status: string;
   modality: string;
+  receive_account: ReceiveAccountKey | null;
 };
 
 export function listReceivables(filters?: {
@@ -25,7 +33,7 @@ export function listReceivables(filters?: {
 }): ReceivableRow[] {
   const db = getDb();
   let sql = `SELECT r.*, s.sale_date, s.customer_id, s.status as sale_status, s.modality,
-      c.name as customer_name
+      s.receive_account, c.name as customer_name
     FROM receivable_lines r
     JOIN sales s ON s.id = r.sale_id
     JOIN customers c ON c.id = s.customer_id
@@ -52,20 +60,68 @@ export function listReceivables(filters?: {
   return db.prepare(sql).all(...params) as ReceivableRow[];
 }
 
-export function markReceivablePaid(id: number, paidAt?: string): void {
-  getDb()
+export function markReceivablePaid(
+  id: number,
+  paidAt?: string,
+  receiveAccount?: ReceiveAccountKey,
+): void {
+  const db = getDb();
+  const row = db
     .prepare(
-      `UPDATE receivable_lines SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'open'`,
+      `SELECT r.id, r.amount, r.sale_id, s.modality, s.receive_account
+       FROM receivable_lines r
+       JOIN sales s ON s.id = r.sale_id
+       WHERE r.id = ? AND r.status = 'open'`,
     )
-    .run(paidAt ?? todayISO(), id);
+    .get(id) as
+    | {
+        id: number;
+        amount: number;
+        sale_id: number;
+        modality: string;
+        receive_account: ReceiveAccountKey | null;
+      }
+    | undefined;
+  if (!row) {
+    throw new Error("Recebível não encontrado ou já pago.");
+  }
+  const date = paidAt ?? todayISO();
+  if (row.modality !== "cartao") {
+    const account = (receiveAccount ?? row.receive_account) as CashAccountKey | null;
+    if (!account) {
+      throw new Error("Selecione PIX ou caixa para este recebimento.");
+    }
+    creditReceiveAccount({
+      account,
+      amount: row.amount,
+      movementDate: date,
+      saleId: row.sale_id,
+      receivableId: row.id,
+      description: `Recebível venda #${row.sale_id}`,
+    });
+  }
+  db.prepare(
+    `UPDATE receivable_lines SET status = 'paid', paid_at = ? WHERE id = ?`,
+  ).run(date, id);
 }
 
 export function markReceivableOpen(id: number): void {
-  getDb()
+  const db = getDb();
+  const row = db
     .prepare(
-      `UPDATE receivable_lines SET status = 'open', paid_at = NULL WHERE id = ?`,
+      `SELECT r.id, s.modality FROM receivable_lines r
+       JOIN sales s ON s.id = r.sale_id WHERE r.id = ?`,
     )
-    .run(id);
+    .get(id) as { id: number; modality: string } | undefined;
+  if (!row) {
+    return;
+  }
+  if (row.modality !== "cartao") {
+    reverseReceivableCash(id);
+  }
+  db.prepare(
+    `UPDATE receivable_lines SET status = 'open', paid_at = NULL WHERE id = ?`,
+  ).run(id);
 }
 
 export function receivablesSummary() {
@@ -120,6 +176,7 @@ export function applyManualCustomerPayment(
   customerId: number,
   amount: number,
   paidAt: string,
+  receiveAccount: ReceiveAccountKey,
 ): void {
   const db = getDb();
   let remaining = roundMoney(amount);
@@ -145,9 +202,6 @@ export function applyManualCustomerPayment(
     }[];
 
     const openTotal = roundMoney(open.reduce((s, r) => s + r.amount, 0));
-    if (openTotal < remaining - 0.01) {
-      throw new Error("Valor maior que o saldo em aberto do cliente.");
-    }
 
     const markPaid = db.prepare(
       `UPDATE receivable_lines SET status = 'paid', paid_at = ? WHERE id = ?`,
@@ -184,6 +238,30 @@ export function applyManualCustomerPayment(
       );
       reduceAmount.run(newOpen, rec.id);
       remaining = 0;
+    }
+
+    if (open.length === 0) {
+      throw new Error("Cliente sem parcelas em aberto.");
+    }
+
+    const paidTotal = roundMoney(amount - remaining);
+    if (paidTotal > 0) {
+      creditReceiveAccount({
+        account: receiveAccount,
+        amount: paidTotal,
+        movementDate: paidAt,
+        description: `Recebimento manual cliente #${customerId}`,
+      });
+    }
+
+    if (remaining > 0.01) {
+      addCustomerCredit({
+        customerId,
+        amount: remaining,
+        entryDate: paidAt,
+        kind: "overpayment",
+        description: "Sobra de recebimento (sem troco)",
+      });
     }
   });
 

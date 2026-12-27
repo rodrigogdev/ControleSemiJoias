@@ -1,5 +1,8 @@
+import type { CashAccountKey } from "@/lib/cash-accounts";
 import { getDb } from "@/lib/db";
 import { todayISO } from "@/lib/dates";
+import { roundMoney } from "@/lib/money";
+import { debitStockPurchase } from "@/lib/services/cash";
 import {
   inferStockCategory,
   STOCK_CATEGORY_SUGGESTIONS,
@@ -16,6 +19,7 @@ export type StockInput = {
   purchasePrice: number;
   salePrice: number;
   entryDate?: string;
+  cashAccount: CashAccountKey;
 };
 
 function resolveCategory(description: string, category?: string): string {
@@ -71,27 +75,52 @@ export function createStockItem(input: StockInput): StockItem {
   if (existing) {
     throw new Error(`Código ${code} já existe no estoque.`);
   }
-  const result = db
-    .prepare(
-      `INSERT INTO stock_items (code, description, category, order_number, supplier, purchase_price, sale_price, entry_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      code,
-      input.description.trim(),
-      resolveCategory(input.description, input.category),
-      input.orderNumber?.trim() || null,
-      input.supplier?.trim() || null,
-      input.purchasePrice,
-      input.salePrice,
-      input.entryDate?.trim() || todayISO(),
-    );
-  return getStockItem(Number(result.lastInsertRowid))!;
+  const entryDate = input.entryDate?.trim() || todayISO();
+  const cost = roundMoney(input.purchasePrice);
+  if (cost <= 0) {
+    throw new Error("Preço de compra deve ser maior que zero.");
+  }
+  let itemId = 0;
+  const tx = db.transaction(() => {
+    const result = db
+      .prepare(
+        `INSERT INTO stock_items (code, description, category, order_number, supplier, purchase_price, sale_price, entry_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        code,
+        input.description.trim(),
+        resolveCategory(input.description, input.category),
+        input.orderNumber?.trim() || null,
+        input.supplier?.trim() || null,
+        input.purchasePrice,
+        input.salePrice,
+        entryDate,
+      );
+    itemId = Number(result.lastInsertRowid);
+    debitStockPurchase({
+      account: input.cashAccount,
+      amount: cost,
+      movementDate: entryDate,
+      stockItemId: itemId,
+      description: `Compra estoque #${code}`,
+    });
+  });
+  tx();
+  return getStockItem(itemId)!;
 }
 
 export function createStockBatch(
-  meta: { orderNumber?: string; supplier?: string; entryDate?: string },
-  lines: Omit<StockInput, "orderNumber" | "supplier" | "code" | "entryDate">[],
+  meta: {
+    orderNumber?: string;
+    supplier?: string;
+    entryDate?: string;
+    cashAccount: CashAccountKey;
+  },
+  lines: Omit<
+    StockInput,
+    "orderNumber" | "supplier" | "code" | "entryDate" | "cashAccount"
+  >[],
 ): number {
   let created = 0;
   const db = getDb();
@@ -102,6 +131,7 @@ export function createStockBatch(
   const entryDate = meta.entryDate?.trim() || todayISO();
   const tx = db.transaction(() => {
     const codes = allocateStockCodes(lines.length);
+    let totalCost = 0;
     lines.forEach((line, index) => {
       insert.run(
         codes[index],
@@ -113,7 +143,18 @@ export function createStockBatch(
         line.salePrice,
         entryDate,
       );
+      totalCost += line.purchasePrice;
       created += 1;
+    });
+    totalCost = roundMoney(totalCost);
+    if (totalCost <= 0) {
+      throw new Error("Informe custos válidos nas linhas do pedido.");
+    }
+    debitStockPurchase({
+      account: meta.cashAccount,
+      amount: totalCost,
+      movementDate: entryDate,
+      description: `Compra pedido${meta.orderNumber ? ` ${meta.orderNumber}` : ""} (${created} itens)`,
     });
   });
   tx();

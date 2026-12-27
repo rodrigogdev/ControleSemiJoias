@@ -5,6 +5,7 @@ import { useState } from "react";
 import { registerManualPaymentAction } from "@/app/actions";
 import { Button, Field } from "@/components/ui";
 import { todayISO } from "@/lib/dates";
+import { cashAccountLabel, type ReceiveAccountKey } from "@/lib/cash-accounts";
 import { formatBRL } from "@/lib/money";
 import type { CustomerOpenBalance } from "@/lib/services/receivables";
 
@@ -20,6 +21,7 @@ export function ManualPaymentForm({
   const [customerId, setCustomerId] = useState<number | "">("");
   const [amount, setAmount] = useState("");
   const [paidAt, setPaidAt] = useState(todayISO());
+  const [receiveAccount, setReceiveAccount] = useState<ReceiveAccountKey>("pix");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -41,6 +43,7 @@ export function ManualPaymentForm({
       customerId: Number(customerId),
       amount: value,
       paidAt,
+      receiveAccount,
     });
     setLoading(false);
     if (res.error) {
@@ -75,6 +78,16 @@ export function ManualPaymentForm({
             ))}
           </select>
         </Field>
+        <Field label="Conta">
+          <select
+            className={inputClass}
+            value={receiveAccount}
+            onChange={(e) => setReceiveAccount(e.target.value as ReceiveAccountKey)}
+          >
+            <option value="pix">{cashAccountLabel.pix}</option>
+            <option value="wallet">{cashAccountLabel.wallet}</option>
+          </select>
+        </Field>
         <Field label="Valor recebido">
           <input
             type="number"
@@ -103,6 +116,8 @@ export function ManualPaymentForm({
       {selected ? (
         <p className="text-sm text-g-text-secondary">
           Saldo em aberto: <strong>{formatBRL(selected.open_total)}</strong>
+          {" · "}
+          Se o valor for maior que o saldo, a sobra vira crédito do cliente.
         </p>
       ) : null}
       {error ? <p className="text-sm text-g-red">{error}</p> : null}

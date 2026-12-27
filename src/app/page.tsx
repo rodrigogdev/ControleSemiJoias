@@ -1,20 +1,25 @@
 import { Icon } from "@/components/Icon";
 import { Badge, Card, LinkButton, PageHeader } from "@/components/ui";
+import { CASH_ACCOUNT_KEYS } from "@/lib/cash-accounts";
 import { formatDateBR, todayISO } from "@/lib/dates";
-import { formatBRL } from "@/lib/money";
+import { formatBRL, roundMoney } from "@/lib/money";
+import { getAccountBalances } from "@/lib/services/cash";
 import { getCustomersWithPending } from "@/lib/services/customers";
 import { receivablesSummary } from "@/lib/services/receivables";
 import { monthlyProfitReport } from "@/lib/services/reports";
 import { salesStatsForMonth } from "@/lib/services/sales";
-import { getStockValuation } from "@/lib/services/stock";
 
 export default function HomePage() {
   const month = todayISO().slice(0, 7);
   const sales = salesStatsForMonth(month);
   const profit = monthlyProfitReport(month);
-  const stock = getStockValuation();
   const recv = receivablesSummary();
   const pendingClients = getCustomersWithPending();
+  const cashBalances = getAccountBalances();
+  const cashTotal = roundMoney(
+    CASH_ACCOUNT_KEYS.reduce((s, k) => s + cashBalances[k], 0),
+  );
+  const cashHint = `Cartão ${formatBRL(cashBalances.card)} · PIX ${formatBRL(cashBalances.pix)} · Dinheiro ${formatBRL(cashBalances.wallet)}`;
 
   const stats = [
     {
@@ -36,10 +41,10 @@ export default function HomePage() {
       icon: "schedule",
     },
     {
-      label: "Estoque (venda)",
-      value: formatBRL(stock.retail),
-      hint: `${stock.pieces} peças · custo ${formatBRL(stock.cost)}`,
-      icon: "inventory_2",
+      label: "Caixa",
+      value: formatBRL(cashTotal),
+      hint: cashHint,
+      icon: "account_balance_wallet",
     },
   ];
 
@@ -107,6 +112,9 @@ export default function HomePage() {
             </LinkButton>
             <LinkButton href="/despesas" variant="secondary">
               Despesa
+            </LinkButton>
+            <LinkButton href="/caixa" variant="secondary">
+              Caixa
             </LinkButton>
             <LinkButton href="/relatorios" variant="secondary">
               Relatórios

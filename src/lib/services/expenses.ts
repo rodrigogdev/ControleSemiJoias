@@ -1,4 +1,6 @@
+import type { CashAccountKey } from "@/lib/cash-accounts";
 import { getDb } from "@/lib/db";
+import { debitAccount, reverseExpenseCash } from "@/lib/services/cash";
 import type { Expense } from "@/lib/types";
 
 export function listExpenses(month?: string): Expense[] {
@@ -21,27 +23,44 @@ export function createExpense(input: {
   description: string;
   amount: number;
   paymentMethod: string;
+  cashAccount: CashAccountKey;
   expenseDate: string;
 }): Expense {
   const db = getDb();
-  const result = db
-    .prepare(
-      `INSERT INTO expenses (description, amount, payment_method, expense_date)
-       VALUES (?, ?, ?, ?)`,
-    )
-    .run(
-      input.description.trim(),
-      input.amount,
-      input.paymentMethod,
-      input.expenseDate,
-    );
-  return db
-    .prepare(`SELECT * FROM expenses WHERE id = ?`)
-    .get(result.lastInsertRowid) as Expense;
+  const tx = db.transaction(() => {
+    const result = db
+      .prepare(
+        `INSERT INTO expenses (description, amount, payment_method, cash_account, expense_date)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.description.trim(),
+        input.amount,
+        input.paymentMethod,
+        input.cashAccount,
+        input.expenseDate,
+      );
+    const expenseId = Number(result.lastInsertRowid);
+    debitAccount({
+      account: input.cashAccount,
+      amount: input.amount,
+      movementDate: input.expenseDate,
+      kind: "expense",
+      description: input.description.trim(),
+      expenseId,
+    });
+    return expenseId;
+  });
+  const expenseId = tx();
+  return db.prepare(`SELECT * FROM expenses WHERE id = ?`).get(expenseId) as Expense;
 }
 
 export function deleteExpense(id: number) {
-  getDb().prepare(`DELETE FROM expenses WHERE id = ?`).run(id);
+  const db = getDb();
+  db.transaction(() => {
+    reverseExpenseCash(id);
+    db.prepare(`DELETE FROM expenses WHERE id = ?`).run(id);
+  })();
 }
 
 export function expensesTotalForMonth(month: string): number {

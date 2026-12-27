@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useActionState } from "react";
 import { deleteExpenseAction, saveExpenseAction } from "@/app/actions";
+import { CASH_ACCOUNT_KEYS, cashAccountLabel } from "@/lib/cash-accounts";
 import { Button, Field, inputClass } from "@/components/ui";
 import { todayISO } from "@/lib/dates";
 
@@ -26,7 +27,16 @@ export function ExpenseForm() {
           className={inputClass}
         />
       </Field>
-      <Field label="Forma de pagamento">
+      <Field label="Conta (saída do caixa)">
+        <select name="cashAccount" className={inputClass} defaultValue="pix">
+          {CASH_ACCOUNT_KEYS.map((k) => (
+            <option key={k} value={k}>
+              {cashAccountLabel[k]}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Referência (opcional)">
         <select name="paymentMethod" className={inputClass} defaultValue="Pix">
           <option value="Pix">Pix</option>
           <option value="Dinheiro">Dinheiro</option>

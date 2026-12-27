@@ -10,6 +10,10 @@ import {
   deleteCustomer,
   updateCustomer,
 } from "@/lib/services/customers";
+import type { CashAccountKey } from "@/lib/cash-accounts";
+import { isCashAccountKey } from "@/lib/cash-accounts";
+import { createAccountTransfer } from "@/lib/services/cash";
+import { saveCardFeeRates } from "@/lib/services/card-fees";
 import { createExpense, deleteExpense } from "@/lib/services/expenses";
 import {
   applyManualCustomerPayment,
@@ -26,6 +30,8 @@ import {
   createStockItem,
   updateStockItem,
 } from "@/lib/services/stock";
+import type { WarrantyExchangeInput } from "@/lib/services/warranty";
+import { listCustomerSoldItems, performWarrantyExchange } from "@/lib/services/warranty";
 import type { CreateSaleInput, UpdateSaleInput } from "@/lib/types";
 
 function revalidateAll() {
@@ -37,9 +43,11 @@ function revalidateAll() {
     "/compras",
     "/clientes",
     "/recebimentos",
+    "/caixa",
     "/despesas",
     "/relatorios",
     "/configuracoes",
+    "/garantia",
   ];
   paths.forEach((p) => revalidatePath(p));
 }
@@ -98,6 +106,8 @@ export async function saveStockItemAction(
     if (!payload.description.trim()) {
       return { error: "Descrição é obrigatória." };
     }
+    const cashRaw = String(formData.get("cashAccount") ?? "pix");
+    const cashAccount = isCashAccountKey(cashRaw) ? cashRaw : "pix";
     if (id) {
       updateStockItem(Number(id), {
         description: payload.description,
@@ -118,6 +128,7 @@ export async function saveStockItemAction(
         salePrice: payload.salePrice,
         entryDate: payload.entryDate || undefined,
         code: payload.code.trim() || undefined,
+        cashAccount,
       });
     }
     revalidateAll();
@@ -139,11 +150,14 @@ export async function saveStockBatchAction(
       purchasePrice: number;
       salePrice: number;
     }[];
+    const cashRaw = String(formData.get("cashAccount") ?? "pix");
+    const cashAccount = isCashAccountKey(cashRaw) ? cashRaw : "pix";
     const created = createStockBatch(
       {
         orderNumber: String(formData.get("orderNumber") ?? ""),
         supplier: String(formData.get("supplier") ?? ""),
         entryDate: String(formData.get("entryDate") ?? ""),
+        cashAccount,
       },
       lines,
     );
@@ -163,6 +177,27 @@ export async function createSaleAction(input: CreateSaleInput) {
     return {
       error: e instanceof Error ? e.message : "Erro ao registrar venda.",
     };
+  }
+}
+
+export async function warrantyExchangeAction(input: WarrantyExchangeInput) {
+  try {
+    performWarrantyExchange(input);
+    revalidateAll();
+    return { ok: true as const };
+  } catch (e) {
+    return {
+      error: e instanceof Error ? e.message : "Erro ao registrar troca.",
+    };
+  }
+}
+
+export async function listCustomerSoldItemsAction(customerId: number) {
+  try {
+    const items = listCustomerSoldItems(customerId);
+    return { ok: true as const, items };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Erro." };
   }
 }
 
@@ -190,9 +225,13 @@ export async function cancelSaleAction(saleId: number) {
   }
 }
 
-export async function markPaidAction(receivableId: number, paidAt?: string) {
+export async function markPaidAction(
+  receivableId: number,
+  paidAt?: string,
+  receiveAccount?: "pix" | "wallet",
+) {
   try {
-    markReceivablePaid(receivableId, paidAt);
+    markReceivablePaid(receivableId, paidAt, receiveAccount);
     revalidateAll();
     return { ok: true as const };
   } catch (e) {
@@ -214,9 +253,15 @@ export async function registerManualPaymentAction(input: {
   customerId: number;
   amount: number;
   paidAt: string;
+  receiveAccount: "pix" | "wallet";
 }) {
   try {
-    applyManualCustomerPayment(input.customerId, input.amount, input.paidAt);
+    applyManualCustomerPayment(
+      input.customerId,
+      input.amount,
+      input.paidAt,
+      input.receiveAccount,
+    );
     revalidateAll();
     return { ok: true as const };
   } catch (e) {
@@ -231,10 +276,13 @@ export async function saveExpenseAction(
   formData: FormData,
 ): Promise<{ error?: string; ok?: boolean }> {
   try {
+    const cashRaw = String(formData.get("cashAccount") ?? "pix");
+    const cashAccount = isCashAccountKey(cashRaw) ? cashRaw : "pix";
     createExpense({
       description: String(formData.get("description") ?? ""),
       amount: Number(formData.get("amount")),
       paymentMethod: String(formData.get("paymentMethod") ?? "Pix"),
+      cashAccount,
       expenseDate: String(formData.get("expenseDate") ?? ""),
     });
     revalidateAll();
@@ -295,6 +343,34 @@ export async function clearDatabaseAction(): Promise<{ ok: true } | { error: str
     return { ok: true };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Falha ao apagar dados." };
+  }
+}
+
+export async function saveCardFeesAction(
+  rates: { installments: number; fee_percent: number }[],
+) {
+  try {
+    saveCardFeeRates(rates);
+    revalidateAll();
+    return { ok: true as const };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Erro ao salvar taxas." };
+  }
+}
+
+export async function createTransferAction(input: {
+  from: CashAccountKey;
+  to: CashAccountKey;
+  amount: number;
+  transferDate: string;
+  description?: string;
+}) {
+  try {
+    createAccountTransfer(input);
+    revalidateAll();
+    return { ok: true as const };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Erro na transferência." };
   }
 }
 

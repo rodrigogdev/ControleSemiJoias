@@ -8,11 +8,13 @@ import { Icon } from "@/components/Icon";
 const nav = [
   { href: "/", label: "Início", icon: "home" },
   { href: "/vender", label: "Vendas", icon: "point_of_sale" },
+  { href: "/garantia", label: "Garantia / troca", icon: "sync_alt" },
   { href: "/vendas", label: "Relatório de Vendas", icon: "receipt_long" },
   { href: "/estoque", label: "Estoque", icon: "inventory_2" },
   { href: "/compras", label: "Compras", icon: "shopping_cart" },
   { href: "/clientes", label: "Clientes", icon: "group" },
   { href: "/recebimentos", label: "Recebimentos", icon: "payments" },
+  { href: "/caixa", label: "Caixa", icon: "account_balance_wallet" },
   { href: "/despesas", label: "Despesas", icon: "request_quote" },
   { href: "/relatorios", label: "Relatórios", icon: "bar_chart" },
   { href: "/configuracoes", label: "Configurações", icon: "settings" },

@@ -1,6 +1,14 @@
+import type { ReceiveAccountKey } from "@/lib/types";
 import { getDb } from "@/lib/db";
 import { roundMoney } from "@/lib/money";
 import { buildReceivablePlan } from "@/lib/receivables";
+import {
+  creditCardSale,
+  creditReceiveAccount,
+  reverseSaleCash,
+} from "@/lib/services/cash";
+import { cardNetFromGross } from "@/lib/services/card-fees";
+import { useCustomerCredit } from "@/lib/services/customer-credits";
 import { getStockItem } from "@/lib/services/stock";
 import type {
   CreateSaleInput,
@@ -48,6 +56,22 @@ function insertReceivables(saleId: number, payment: PaymentInput, gross: number,
   return plan;
 }
 
+function requireReceiveAccount(
+  payment: PaymentInput,
+): ReceiveAccountKey | null {
+  const { modality, receiveAccount } = payment;
+  if (modality === "avista" || modality === "combinado") {
+    if (!receiveAccount) {
+      throw new Error("Selecione PIX ou caixa para esta venda.");
+    }
+    return receiveAccount;
+  }
+  if (modality === "parcelado") {
+    return payment.receiveAccount ?? null;
+  }
+  return null;
+}
+
 export function createSale(input: CreateSaleInput): number {
   if (input.lines.length === 0) {
     throw new Error("Adicione ao menos um item à venda.");
@@ -56,7 +80,20 @@ export function createSale(input: CreateSaleInput): number {
   const gross = roundMoney(
     input.lines.reduce((sum, line, i) => sum + line.salePrice, 0),
   );
-  const plan = buildReceivablePlan(gross, input.saleDate, input.payment);
+  const creditToApply = roundMoney(input.creditToApply ?? 0);
+  if (creditToApply > gross + 0.01) {
+    throw new Error("Crédito maior que o total da venda.");
+  }
+  if (creditToApply > 0 && input.payment.modality === "cartao") {
+    throw new Error("Crédito do cliente não se aplica a venda no cartão.");
+  }
+  const amountDue = roundMoney(gross - creditToApply);
+  const plan = buildReceivablePlan(amountDue, input.saleDate, input.payment);
+  const receiveAccount = requireReceiveAccount(input.payment);
+  const netTotal =
+    input.payment.modality === "cartao"
+      ? cardNetFromGross(amountDue, input.payment.cardInstallments ?? 1)
+      : plan.netTotal;
   const db = getDb();
 
   const tx = db.transaction(() => {
@@ -64,8 +101,9 @@ export function createSale(input: CreateSaleInput): number {
       .prepare(
         `INSERT INTO sales (
           customer_id, sale_date, modality, card_installments, card_settlement,
-          anticipation_fee_percent, combinado_monthly_amount, gross_total, net_total, installment_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          anticipation_fee_percent, combinado_monthly_amount, receive_account,
+          gross_total, net_total, installment_count, credit_applied
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.customerId,
@@ -75,9 +113,11 @@ export function createSale(input: CreateSaleInput): number {
         input.payment.cardSettlement ?? null,
         input.payment.anticipationFeePercent ?? null,
         null,
+        receiveAccount,
         gross,
-        plan.netTotal,
+        netTotal,
         plan.installmentCount,
+        creditToApply,
       );
     const saleId = Number(saleResult.lastInsertRowid);
 
@@ -98,7 +138,41 @@ export function createSale(input: CreateSaleInput): number {
       }
     });
 
-    insertReceivables(saleId, input.payment, gross, input.saleDate);
+    insertReceivables(saleId, input.payment, amountDue, input.saleDate);
+
+    if (creditToApply > 0) {
+      useCustomerCredit({
+        customerId: input.customerId,
+        amount: creditToApply,
+        entryDate: input.saleDate,
+        saleId,
+        description: `Venda #${saleId}`,
+      });
+    }
+
+    if (input.payment.modality === "cartao") {
+      const installments = input.payment.cardInstallments ?? 1;
+      creditCardSale(saleId, amountDue, installments, input.saleDate);
+    }
+
+    if (
+      receiveAccount &&
+      (input.payment.modality === "avista" || input.payment.modality === "combinado")
+    ) {
+      if (amountDue > 0) {
+        creditReceiveAccount({
+          account: receiveAccount,
+          amount: amountDue,
+          movementDate: input.saleDate,
+          saleId,
+          description: `Venda #${saleId} ${input.payment.modality}`,
+        });
+      }
+      db.prepare(
+        `UPDATE receivable_lines SET status = 'paid', paid_at = ? WHERE sale_id = ?`,
+      ).run(input.saleDate, saleId);
+    }
+
     return saleId;
   });
 
@@ -312,6 +386,7 @@ export function cancelSale(saleId: number): void {
   }
   const db = getDb();
   const tx = db.transaction(() => {
+    reverseSaleCash(saleId);
     for (const line of detail.lines) {
       if (line.stock_item_id) {
         db.prepare(

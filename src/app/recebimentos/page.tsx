@@ -12,6 +12,7 @@ import {
   listReceivables,
   receivablesSummary,
 } from "@/lib/services/receivables";
+import type { SaleModality } from "@/lib/types";
 
 export default async function RecebimentosPage({
   searchParams,
@@ -215,7 +216,12 @@ export default async function RecebimentosPage({
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <ReceivableActions id={r.id} status={r.status} />
+                        <ReceivableActions
+                          id={r.id}
+                          status={r.status}
+                          saleModality={r.modality as SaleModality}
+                          defaultReceiveAccount={r.receive_account}
+                        />
                       </td>
                     </tr>
                   );

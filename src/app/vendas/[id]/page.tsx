@@ -95,7 +95,12 @@ export default async function VendaDetailPage({
                       <Badge tone="amber">Aberta</Badge>
                     )}
                     {sale.status === "active" ? (
-                      <ReceivableActions id={r.id} status={r.status} />
+                      <ReceivableActions
+                        id={r.id}
+                        status={r.status}
+                        saleModality={sale.modality}
+                        defaultReceiveAccount={sale.receive_account}
+                      />
                     ) : null}
                   </div>
                 </li>

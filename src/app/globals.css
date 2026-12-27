@@ -22,6 +22,8 @@
   --color-g-blue: var(--g-blue);
   --color-g-blue-hover: var(--g-blue-hover);
   --color-g-blue-surface: var(--g-blue-surface);
+  --color-g-red: var(--g-red);
+  --color-g-green: var(--g-green);
   --font-sans: var(--font-roboto);
 }
 

@@ -4,6 +4,8 @@ import {
   ImportPanel,
   RebuildReceivablesPanel,
 } from "@/components/ConfigPanel";
+import { CardFeesPanel } from "@/components/CardFeesPanel";
+import { listCardFeeRates } from "@/lib/services/card-fees";
 import { Card, PageHeader } from "@/components/ui";
 import { getDbPath } from "@/lib/db";
 import fs from "node:fs";
@@ -11,6 +13,7 @@ import fs from "node:fs";
 export default function ConfiguracoesPage() {
   const dbPath = getDbPath();
   const exists = fs.existsSync(dbPath);
+  const cardFeeRates = listCardFeeRates();
 
   return (
     <div>
@@ -39,6 +42,11 @@ export default function ConfiguracoesPage() {
         <Card className="p-5">
           <h2 className="mb-4 font-medium">Corrigir recebimentos</h2>
           <RebuildReceivablesPanel />
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="mb-4 font-medium">Taxas do cartão (MDR)</h2>
+          <CardFeesPanel rates={cardFeeRates} />
         </Card>
       </div>
     </div>
